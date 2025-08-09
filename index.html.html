@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Schachspiel</title>
+<style>
+body {
+  margin: 0;
+  font-family: sans-serif;
+  background: linear-gradient(180deg, #0ea5e9 0%, #0369a1 100%);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 20px;
+}
+#root {
+  width: 100%;
+  max-width: 1000px;
+}
+.board {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  border: 4px solid black;
+}
+.square {
+  width: 100%;
+  padding-top: 100%;
+  position: relative;
+  cursor: pointer;
+}
+.light {
+  background: #bfdbfe;
+}
+.dark {
+  background: #3b82f6;
+}
+.selected {
+  outline: 4px solid yellow;
+}
+.legal {
+  outline: 2px solid lime;
+}
+.piece {
+  position: absolute;
+  font-size: 2em;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+button {
+  margin: 2px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+button.active {
+  background: #1d4ed8;
+  color: white;
+}
+.panel {
+  background: white;
+  padding: 10px;
+  border-radius: 8px;
+  margin-bottom: 10px;
+}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://cdn.jsdelivr.net/npm/react@18/umd/react.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chess.js@0.13.4/chess.min.js"></script>
+<script>
+const { useState, useEffect, useRef } = React;
+
+function ChessApp() {
+  const chessRef = useRef(new Chess());
+  const [fen, setFen] = useState(chessRef.current.fen());
+  const [selected, setSelected] = useState(null);
+  const [legal, setLegal] = useState([]);
+  const [mode, setMode] = useState("medium");
+  const [aiColor, setAiColor] = useState("black");
+  const [playAI, setPlayAI] = useState(true);
+  const [status, setStatus] = useState("Bereit");
+  const [thinking, setThinking] = useState(false);
+
+  const depthMap = { easy: 1, medium: 2, hard: 3, extreme: 4 };
+  const uni = {
+    p: '♟', r: '♜', n: '♞', b: '♝', q: '♛', k: '♚',
+    P: '♙', R: '♖', N: '♘', B: '♗', Q: '♕', K: '♔'
+  };
+
+  function updateStatus() {
+    if (chessRef.current.in_checkmate()) setStatus("Schachmatt");
+    else if (chessRef.current.in_draw()) setStatus("Unentschieden");
+    else if (chessRef.current.in_check()) setStatus("Schach");
+    else setStatus((chessRef.current.turn() === 'w' ? 'Weiß' : 'Schwarz') + ' am Zug');
+  }
+
+  function evaluate(board) {
+    const v = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 20000 };
+    let score = 0;
+    for (let row of board) {
+      for (let sq of row) {
+        if (sq) score += (sq.color === 'w' ? 1 : -1) * (v[sq.type] || 0);
+      }
+    }
+    return score;
+  }
+
+  function minimax(depth, isMaximizing, alpha, beta) {
+    if (depth === 0 || chessRef.current.game_over()) {
+      return { score: evaluate(chessRef.current.board()) };
+    }
+    const moves = chessRef.current.moves({ verbose: true });
+    if (isMaximizing) {
+      let maxEval = -Infinity, bestMove;
+      for (let move of moves) {
+        chessRef.current.move(move.san);
+        const evalScore = minimax(depth - 1, false, alpha, beta).score;
+        chessRef.current.undo();
+        if (evalScore > maxEval) {
+          maxEval = evalScore;
+          bestMove = move;
+        }
+        alpha = Math.max(alpha, evalScore);
+        if (beta <= alpha) break;
+      }
+      return { score: maxEval, move: bestMove };
+    } else {
+      let minEval = Infinity, bestMove;
+      for (let move of moves) {
+        chessRef.current.move(move.san);
+        const evalScore = minimax(depth - 1, true, alpha, beta).score;
+        chessRef.current.undo();
+        if (evalScore < minEval) {
+          minEval = evalScore;
+          bestMove = move;
+        }
+        beta = Math.min(beta, evalScore);
+        if (beta <= alpha) break;
+      }
+      return { score: minEval, move: bestMove };
+    }
+  }
+
+  async function aiMove() {
+    setThinking(true);
+    await new Promise(r => setTimeout(r, 100));
+    if (mode === "easy" && Math.random() < 0.4) {
+      const moves = chessRef.current.moves({ verbose: true });
+      chessRef.current.move(moves[Math.floor(Math.random() * moves.length)]);
+    } else {
+      const res = minimax(depthMap[mode] || 2, aiColor === 'w', -Infinity, Infinity);
+      if (res.move) chessRef.current.move(res.move.san);
+    }
+    setFen(chessRef.current.fen());
+    setThinking(false);
+    updateStatus();
+  }
+
+  function clickSquare(sq) {
+    if (thinking) return;
+    const piece = chessRef.current.get(sq);
+    const turn = chessRef.current.turn();
+    const myTurn = !playAI || (aiColor === 'black' && turn === 'w') || (aiColor === 'white' && turn === 'b');
+    if (selected) {
+      const moves = chessRef.current.moves({ square: selected, verbose: true });
+      if (moves.find(m => m.to === sq)) {
+        chessRef.current.move({ from: selected, to: sq, promotion: 'q' });
+        setFen(chessRef.current.fen());
+        setSelected(null);
+        setLegal([]);
+        updateStatus();
+        if (playAI) {
+          const t = chessRef.current.turn();
+          if ((aiColor === 'white' && t === 'w') || (aiColor === 'black' && t === 'b')) aiMove();
+        }
+        return;
+      }
+    }
+    if (piece && myTurn) {
+      setSelected(sq);
+      setLegal(chessRef.current.moves({ square: sq, verbose: true }).map(m => m.to));
+    } else {
+      setSelected(null);
+      setLegal([]);
+    }
+  }
+
+  function renderBoard() {
+    const board = chessRef.current.board();
+    let squares = [];
+    for (let r = 7; r >= 0; r--) {
+      for (let f = 0; f < 8; f++) {
+        const sq = board[r][f];
+        const squareName = String.fromCharCode(97 + f) + (r + 1);
+        const light = (r + f) % 2 === 0;
+        squares.push(
+          React.createElement("div", {
+            key: squareName,
+            onClick: () => clickSquare(squareName),
+            className: `square ${light ? "light" : "dark"} ${selected === squareName ? "selected" : ""} ${legal.includes(squareName) ? "legal" : ""}`
+          }, sq ? React.createElement("span", { className: "piece" }, uni[sq.color === 'w' ? sq.type.toUpperCase() : sq.type]) : null)
+        );
+      }
+    }
+    return React.createElement("div", { className: "board" }, squares);
+  }
+
+  useEffect(() => {
+    if (playAI) {
+      const t = chessRef.current.turn();
+      if ((aiColor === 'white' && t === 'w') || (aiColor === 'black' && t === 'b')) aiMove();
+    }
+  }, [playAI, aiColor]);
+
+  return React.createElement("div", null,
+    React.createElement("div", { className: "panel" },
+      React.createElement("h2", null, "Schachspiel"),
+      React.createElement("div", null, "Modus: ",
+        ['easy', 'medium', 'hard', 'extreme'].map(m =>
+          React.createElement("button", { key: m, onClick: () => setMode(m), className: mode === m ? "active" : "" }, m)
+        )
+      ),
+      React.createElement("div", null, "Gegner: ",
+        React.createElement("button", { onClick: () => { setPlayAI(true); setAiColor('black'); }, className: playAI && aiColor === 'black' ? "active" : "" }, "KI Schwarz"),
+        React.createElement("button", { onClick: () => { setPlayAI(true); setAiColor('white'); }, className: playAI && aiColor === 'white' ? "active" : "" }, "KI Weiß"),
+        React.createElement("button", { onClick: () => setPlayAI(false), className: !playAI ? "active" : "" }, "2 Spieler")
+      ),
+      React.createElement("div", null, status),
+      thinking ? React.createElement("div", null, "KI denkt...") : null
+    ),
+    renderBoard()
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(ChessApp));
+</script>
+</body>
+</html>
